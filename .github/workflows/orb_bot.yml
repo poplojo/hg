@@ -1,0 +1,46 @@
+name: ORB 5m Paper Bot
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Current EST schedule (UTC-5): 10:30 AM - 4:02 PM ET, Mon-Fri
+    # NOTE: In March (EDT / UTC-4), subtract 1 from each UTC hour!
+    - cron: "30-55/5 15 * * 1-5"   # 10:30-10:55 AM ET (every 5 min)
+    - cron: "*/5 16-18 * * 1-5"    # 11:00 AM-1:55 PM ET (every 5 min)
+    - cron: "*/10 19-20 * * 1-5"   # 2:00-3:50 PM ET (every 10 min)
+    - cron: "2 21 * * 1-5"         # 4:02 PM ET (final close & summary)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: orb-bot
+  cancel-in-progress: false
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run ORB bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python orb_live_bot.py
+
+      - name: Save updated state
+        run: |
+          git config user.name "orb-bot"
+          git config user.email "orb-bot@users.noreply.github.com"
+          git add live_state.json
+          git diff --cached --quiet || (git commit -m "chore: update paper state" && git push)

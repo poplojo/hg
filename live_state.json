@@ -1,14 +1,57 @@
 {
-  "equity": 100000.0,
-  "peak_equity": 100000.0,
+  "equity": 101451.23288287927,
+  "peak_equity": 101451.23288287927,
   "max_dd_pct": 0.0,
-  "total_costs": 0.0,
+  "total_costs": 54.22645504181332,
   "day": "2026-12-30",
   "day_start_eq": 100000.0,
   "locked_today": false,
-  "orb": {},
-  "traded_today": [],
+  "orb": {
+    "QQQ": {
+      "high": 677.91998,
+      "low": 674.95,
+      "range": 2.969979999999964,
+      "mid": 676.43499
+    },
+    "SPY": {
+      "high": 736.97632,
+      "low": 735.1864,
+      "range": 1.7899199999999382,
+      "mid": 736.08136
+    }
+  },
+  "traded_today": [
+    "QQQ",
+    "SPY"
+  ],
   "open_pos": {},
-  "trades": [],
+  "trades": [
+    {
+      "date": "2026-12-30",
+      "symbol": "QQQ",
+      "dir": "SHORT",
+      "entry_time": "2026-12-30 10:35:00-05:00",
+      "exit_time": "2026-12-30 12:50:00-05:00",
+      "entry": 673.69,
+      "exit": 669.57,
+      "pnl": 727.91,
+      "r": 1.46,
+      "reason": "TP",
+      "equity_after": 100727.91
+    },
+    {
+      "date": "2026-12-30",
+      "symbol": "SPY",
+      "dir": "SHORT",
+      "entry_time": "2026-12-30 10:35:00-05:00",
+      "exit_time": "2026-12-30 11:20:00-05:00",
+      "entry": 734.47,
+      "exit": 732.05,
+      "pnl": 723.32,
+      "r": 1.44,
+      "reason": "TP",
+      "equity_after": 101451.23
+    }
+  ],
   "eod_sent_day": "2026-12-30"
 }

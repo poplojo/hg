@@ -4,19 +4,17 @@ import warnings
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-import numpy as np
 import pandas as pd
 import requests
-import yfinance as yf
 
 warnings.filterwarnings("ignore")
 
 # ==============================================================================
-# EXACT STRATEGY FROM orb_5m_engine.py (TARGET_1.5R | 63.3% WR | PF 1.97)
+# EXACT 60-MIN ORB STRATEGY (TARGET_1.5R) | POWERED BY TWELVE DATA (NO YAHOO!)
 # ==============================================================================
 MARKETS = {
-    "NQ=F": {"name": "Nasdaq (US100)", "cost_bps": 0.00018},
-    "ES=F": {"name": "S&P 500 (US500)", "cost_bps": 0.00014},
+    "QQQ": {"name": "Nasdaq 100 (QQQ / US100)", "cost_bps": 0.00018},
+    "SPY": {"name": "S&P 500 (SPY / US500)",    "cost_bps": 0.00014},
 }
 
 INITIAL_CAPITAL = 100000.0
@@ -27,18 +25,18 @@ REWARD_TO_RISK = 1.5           # Exact winning TARGET_1.5R rule
 
 ORB_START = "09:30"
 ORB_END = "10:25"              # Last 5m bar of 9:30-10:30 AM ET window
-ENTRY_CUTOFF = "14:00"         # No new entries after 2:00 PM ET
+ENTRY_CUTOFF = "13:55"         # Last 5m bar that can trigger entry at 2:00 PM ET
 FLATTEN_TIME = "15:55"         # Close everything by 3:55 PM ET ($0 overnight swap)
 
 STATE_FILE = "live_state.json"
 NY_TZ = ZoneInfo("America/New_York")
 
+TWELVEDATA_API_KEY = os.getenv("TWELVEDATA_API_KEY", "")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
 
 def notify(msg: str):
-    """Prints to GitHub log and optionally pings Telegram on your phone."""
     print(msg)
     if TELEGRAM_TOKEN and TELEGRAM_CHAT_ID:
         try:
@@ -77,17 +75,41 @@ def save_state(state: dict):
 
 
 def fetch_5m(sym: str) -> pd.DataFrame:
-    df = yf.download(sym, period="5d", interval="5m", progress=False)
-    if df is None or len(df) == 0:
+    if not TWELVEDATA_API_KEY:
+        print(f"[{sym}] ERROR: TWELVEDATA_API_KEY secret is missing!")
         return pd.DataFrame()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df = df[["Open", "High", "Low", "Close"]].dropna()
+
+    try:
+        resp = requests.get(
+            "https://api.twelvedata.com/time_series",
+            params={
+                "symbol": sym,
+                "interval": "5min",
+                "outputsize": 150,
+                "timezone": "America/New_York",
+                "apikey": TWELVEDATA_API_KEY,
+            },
+            timeout=15,
+        )
+        data = resp.json()
+    except Exception as e:
+        print(f"[{sym}] Request error: {e}")
+        return pd.DataFrame()
+
+    if "values" not in data:
+        print(f"[{sym}] API error: {data}")
+        return pd.DataFrame()
+
+    df = pd.DataFrame(data["values"])
+    df["datetime"] = pd.to_datetime(df["datetime"]).dt.tz_localize(
+        NY_TZ, ambiguous="NaT", nonexistent="shift_forward"
+    )
+    df = df.dropna(subset=["datetime"]).set_index("datetime")
+    df = df.rename(columns={"open": "Open", "high": "High", "low": "Low", "close": "Close"})
+    for col in ("Open", "High", "Low", "Close"):
+        df[col] = df[col].astype(float)
+    df = df[["Open", "High", "Low", "Close"]]
     df = df[(df["Open"] > 0) & (df["High"] > 0) & (df["Low"] > 0) & (df["Close"] > 0)]
-    df.index = pd.to_datetime(df.index)
-    if df.index.tz is None:
-        df.index = df.index.tz_localize("UTC")
-    df.index = df.index.tz_convert(NY_TZ)
     return df[~df.index.duplicated(keep="first")].sort_index()
 
 
@@ -120,9 +142,9 @@ def close_position(state: dict, sym: str, exit_px: float, exit_time: str, reason
     state["trades"].append(trade)
     del state["open_pos"][sym]
 
-    emoji = "WIN" if net_pnl > 0 else "LOSS"
+    tag = "WIN" if net_pnl > 0 else "LOSS"
     notify(
-        f"[{emoji} - {reason}] {MARKETS[sym]['name']} {trade['dir']}\n"
+        f"[{tag} - {reason}] {MARKETS[sym]['name']} {trade['dir']}\n"
         f"Entry: {trade['entry']} -> Exit: {trade['exit']}\n"
         f"PnL: ${net_pnl:+,.2f} ({r_mult:+.2f}R) | Balance: ${state['equity']:,.2f}"
     )
@@ -140,7 +162,6 @@ def main():
 
     state = load_state()
 
-    # Reset daily trackers on a new trading day
     if state["day"] != today_str:
         state["day"] = today_str
         state["day_start_eq"] = state["equity"]
@@ -149,18 +170,18 @@ def main():
         state["traded_today"] = []
         state["open_pos"] = {}
 
-    # Only inspect fully completed 5m bars
     closed_cutoff = pd.Timestamp(now_et).floor("5min") - pd.Timedelta(minutes=5)
+    latest_dfs = {}
 
     for sym, info in MARKETS.items():
         df = fetch_5m(sym)
         if len(df) == 0:
-            print(f"[{sym}] No data returned.")
             continue
+        latest_dfs[sym] = df
 
         today_df = df[df.index.date == now_et.date()]
         if len(today_df) == 0:
-            print(f"[{sym}] No bars yet today (holiday or pre-open).")
+            print(f"[{sym}] No bars yet today (latest bar: {df.index[-1]}).")
             continue
 
         closed_df = today_df[today_df.index <= closed_cutoff]
@@ -183,9 +204,9 @@ def main():
                     )
                 else:
                     state["traded_today"].append(sym)
-                    print(f"[{sym}] Range too small — skipping today.")
+                    print(f"[{sym}] Range too small ({rng:.2f}) — skipping today.")
 
-        # 2. Check for new breakout entry (catches exact 1st closed 5m break after 10:30)
+        # 2. Check for first clean 5m breakout close after 10:30 AM ET
         if (
             not state["locked_today"]
             and sym in state["orb"]
@@ -199,7 +220,6 @@ def main():
                 b_close = float(post_bars["Close"].iloc[idx_pos])
                 sig = 1 if b_close > levels["high"] else (-1 if b_close < levels["low"] else 0)
                 if sig != 0:
-                    # Enter at next bar's Open (exact zero-lookahead match with backtest)
                     next_bars = today_df[today_df.index > b_ts]
                     if len(next_bars) == 0:
                         break
@@ -232,7 +252,7 @@ def main():
                     )
                     break
 
-        # 3. Manage open position across any new completed bars since last check
+        # 3. Manage open position across any completed bars since last check
         if sym in state["open_pos"]:
             pos = state["open_pos"][sym]
             last_ts = pd.Timestamp(pos["last_checked"])
@@ -257,28 +277,25 @@ def main():
                 else:
                     pos["last_checked"] = str(b_ts)
 
-            # Force-close if clock is past 15:55 ET
             if sym in state["open_pos"] and time_et_str >= FLATTEN_TIME:
                 last_c = float(today_df["Close"].iloc[-1])
                 close_position(state, sym, last_c, str(today_df.index[-1]), "EOD")
 
-    # 4. Daily safety brake (-1.5% floating check)
+    # 4. Daily safety brake (-1.5%)
     unrealized = 0.0
-    for sym, pos in list(state["open_pos"].items()):
-        df = fetch_5m(sym)
-        if len(df) > 0:
-            px_now = float(df["Close"].iloc[-1])
+    for sym, pos in state["open_pos"].items():
+        if sym in latest_dfs:
+            px_now = float(latest_dfs[sym]["Close"].iloc[-1])
             unrealized += ((px_now - pos["entry"]) / pos["entry"]) * pos["dir"] * pos["notional"]
     mtm = state["equity"] + unrealized
     if not state["locked_today"] and ((mtm - state["day_start_eq"]) / INITIAL_CAPITAL) <= -DAILY_STOP_PCT:
         for sym in list(state["open_pos"].keys()):
-            df = fetch_5m(sym)
-            px_flat = float(df["Close"].iloc[-1]) if len(df) > 0 else state["open_pos"][sym]["entry"]
+            px_flat = float(latest_dfs[sym]["Close"].iloc[-1]) if sym in latest_dfs else state["open_pos"][sym]["entry"]
             close_position(state, sym, px_flat, str(now_et), "DAILY_STOP")
         state["locked_today"] = True
         notify(f"[DAILY STOP HIT] Trading locked until tomorrow. Balance: ${state['equity']:,.2f}")
 
-    # 5. Send one clean End-of-Day Summary at 4:00 PM ET
+    # 5. End-of-Day summary
     if time_et_str >= "15:58" and state["eod_sent_day"] != today_str and state["day"] == today_str:
         day_pnl = state["equity"] - state["day_start_eq"]
         total_pnl = state["equity"] - INITIAL_CAPITAL

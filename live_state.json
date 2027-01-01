@@ -3,27 +3,11 @@
   "peak_equity": 102942.6317494926,
   "max_dd_pct": 0.0,
   "total_costs": 90.17751773234878,
-  "day": "2026-12-31",
-  "day_start_eq": 101451.23288287927,
+  "day": "2027-01-01",
+  "day_start_eq": 102942.6317494926,
   "locked_today": false,
-  "orb": {
-    "QQQ": {
-      "high": 669.31,
-      "low": 663.4,
-      "range": 5.909999999999968,
-      "mid": 666.355
-    },
-    "SPY": {
-      "high": 729.16,
-      "low": 724.56,
-      "range": 4.600000000000023,
-      "mid": 726.8599999999999
-    }
-  },
-  "traded_today": [
-    "QQQ",
-    "SPY"
-  ],
+  "orb": {},
+  "traded_today": [],
   "open_pos": {},
   "trades": [
     {
